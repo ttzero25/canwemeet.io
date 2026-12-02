@@ -138,6 +138,8 @@ body {
 
 button, input { font: inherit; }
 button { cursor: pointer; }
+.max-w-6xl button[aria-label="색상 선택"] { width: 1.5rem; height: 1.5rem; justify-self: center; }
+.max-w-6xl button[aria-label="색상 선택"] svg { width: .625rem; height: .625rem; }
 .calendar-nav { border: 1px solid #d6dcd2; border-radius: .75rem; padding: .5rem 1rem; font-size: .875rem; font-weight: 700; }
 .calendar-nav:hover { background: #f4f6f1; }
 .time-input { min-width: 0; flex: 1; border: 1px solid #cfd7cb; border-radius: .75rem; padding: .75rem; font-size: 1rem; }
