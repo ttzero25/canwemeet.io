@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `max_participants` integer DEFAULT 20 NOT NULL;

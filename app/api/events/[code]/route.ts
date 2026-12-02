@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 const COLORS = ["#E5484D","#D6409F","#8E4EC6","#6E56CF","#3E63DD","#0091FF","#00A2C7","#12A594","#30A46C","#46A758","#A8A928","#D5A000","#F5A623","#F76B15","#E54D2E","#7C5C46","#697177","#A35C8F","#2B7A78","#4F7CAC"];
 const validDate = /^\d{4}-\d{2}-\d{2}$/; const validTime = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-async function getEvent(code: string) { return env.DB.prepare("SELECT id, code, name, input_mode AS inputMode, admin_participant_id AS adminParticipantId FROM events WHERE code = ?").bind(code).first<{ id: number; code: string; name: string; adminParticipantId: string; inputMode: "possible" | "unavailable" }>(); }
+async function getEvent(code: string) { return env.DB.prepare("SELECT id, code, name, input_mode AS inputMode, admin_participant_id AS adminParticipantId, max_participants AS maxParticipants FROM events WHERE code = ?").bind(code).first<{ id: number; code: string; name: string; adminParticipantId: string; inputMode: "possible" | "unavailable"; maxParticipants: number }>(); }
 
 export async function GET(_request: Request, context: { params: Promise<{ code: string }> }) {
   try {
@@ -14,20 +14,20 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
       env.DB.prepare("SELECT participant_id AS participantId, date, 'unavailable' AS status, start_time AS start, end_time AS end FROM event_availability WHERE event_id = ? ORDER BY date, start_time").bind(event.id).all(),
       env.DB.prepare("SELECT m.id, m.participant_id AS participantId, p.nickname, p.color, m.content, m.created_at AS createdAt FROM event_memos m JOIN event_participants p ON p.event_id = m.event_id AND p.participant_id = m.participant_id WHERE m.event_id = ? ORDER BY m.id DESC LIMIT 50").bind(event.id).all(),
     ]);
-    return Response.json({ event: { code: event.code, name: event.name, adminParticipantId: event.adminParticipantId, inputMode: event.inputMode }, participants: participants.results, entries: entries.results.map(row=>({...row,status:event.inputMode})), memos: memos.results }, { headers: { "cache-control": "no-store" } });
+    return Response.json({ event: { code: event.code, name: event.name, adminParticipantId: event.adminParticipantId, inputMode: event.inputMode, maxParticipants: event.maxParticipants }, participants: participants.results, entries: entries.results.map(row=>({...row,status:event.inputMode})), memos: memos.results }, { headers: { "cache-control": "no-store" } });
   } catch { return Response.json({ error: "캘린더를 불러오지 못했어요." }, { status: 500 }); }
 }
 
 export async function POST(request: Request, context: { params: Promise<{ code: string }> }) {
   try {
     const { code } = await context.params; const event = await getEvent(code); if (!event) return Response.json({ error: "존재하지 않는 초대 링크예요." }, { status: 404 });
-    const body = await request.json() as { action?: "join"|"possible"|"unavailable"|"clear"|"memo"|"removeParticipant"; participantId?: string; targetParticipantId?: string; nickname?: string; color?: string; dates?: string[]; allDay?: boolean; ranges?: { start?: string; end?: string }[]; content?: string };
+    const body = await request.json() as { action?: "join"|"possible"|"unavailable"|"clear"|"memo"|"removeParticipant"|"setMaxParticipants"; participantId?: string; targetParticipantId?: string; maxParticipants?: number; nickname?: string; color?: string; dates?: string[]; allDay?: boolean; ranges?: { start?: string; end?: string }[]; content?: string };
     const participantId = body.participantId?.trim() ?? ""; if (!participantId || participantId.length > 80) return Response.json({ error: "참여자 정보가 올바르지 않아요." }, { status: 400 });
     if (body.action === "join") {
       const nickname = body.nickname?.trim() ?? ""; const color = body.color ?? "";
       if (!nickname || nickname.length > 20 || !COLORS.includes(color)) return Response.json({ error: "이름과 색상을 확인해주세요." }, { status: 400 });
       const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM event_participants WHERE event_id = ? AND participant_id != ?").bind(event.id, participantId).first<{ count: number }>();
-      if ((count?.count ?? 0) >= 20) return Response.json({ error: "참여 인원 20명이 모두 찼어요." }, { status: 409 });
+      if ((count?.count ?? 0) >= event.maxParticipants) return Response.json({ error: `참여 인원 ${event.maxParticipants}명이 모두 찼어요.` }, { status: 409 });
       const sameNickname = await env.DB.prepare("SELECT participant_id FROM event_participants WHERE event_id = ? AND nickname = ? COLLATE NOCASE AND participant_id != ?").bind(event.id, nickname, participantId).first();
       if (sameNickname) return Response.json({ error: "이미 사용 중인 이름이에요. 다른 이름을 입력해주세요." }, { status: 409 });
       const owner = await env.DB.prepare("SELECT participant_id FROM event_participants WHERE event_id = ? AND color = ? AND participant_id != ?").bind(event.id, color, participantId).first();
@@ -37,6 +37,15 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     }
     const member = await env.DB.prepare("SELECT participant_id FROM event_participants WHERE event_id = ? AND participant_id = ?").bind(event.id, participantId).first();
     if (!member) return Response.json({ error: "먼저 초대 화면에서 참여 정보를 등록해주세요." }, { status: 403 });
+    if (body.action === "setMaxParticipants") {
+      if (event.adminParticipantId !== participantId) return Response.json({ error: "관리자만 참여 인원 한도를 바꿀 수 있어요." }, { status: 403 });
+      const maxParticipants = Number(body.maxParticipants);
+      if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 50) return Response.json({ error: "최대 참여자 수는 1~50명으로 설정해주세요." }, { status: 400 });
+      const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM event_participants WHERE event_id = ?").bind(event.id).first<{ count: number }>();
+      if (maxParticipants < (count?.count ?? 0)) return Response.json({ error: `현재 참여자 ${count?.count ?? 0}명보다 작게 설정할 수 없어요.` }, { status: 409 });
+      await env.DB.prepare("UPDATE events SET max_participants = ? WHERE id = ?").bind(maxParticipants, event.id).run();
+      return Response.json({ ok: true, maxParticipants });
+    }
     if (body.action === "removeParticipant") {
       if (event.adminParticipantId !== participantId) return Response.json({ error: "관리자만 참여자를 삭제할 수 있어요." }, { status: 403 });
       const targetParticipantId = body.targetParticipantId?.trim() ?? "";
