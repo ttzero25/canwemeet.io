@@ -78,7 +78,7 @@ export default function ScheduleApp({ eventCode }: { eventCode: string }) {
     if (!res.ok) setNotice(data.error ?? "삭제하지 못했어요."); else { await load(); closeEditor(); setNotice(`${dates.length}일의 내 불가 일정을 지웠어요.`); } setSaving(false);
   };
 
-  const copyLink = async () => { await navigator.clipboard.writeText(`${location.origin}${location.pathname}`); setNotice("초대 링크를 복사했어요."); };
+  const copyLink = async () => { await navigator.clipboard.writeText(`https://ttzero25.github.io/canwemeet.io/?invite=${encodeURIComponent(eventCode)}`); setNotice("초대 링크를 복사했어요."); };
   const saveMemo = async () => {
     if (!me) { setNotice("먼저 이름과 색상을 등록해주세요."); return; }
     if (!memoText.trim()) return;
