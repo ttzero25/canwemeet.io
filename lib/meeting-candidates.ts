@@ -5,10 +5,12 @@ export function meetingCandidates(year: number, participantIds: string[], entrie
   const members = new Set(participantIds);
   if (!members.size) return [];
   const result: {date: string; windows: {start:string;end:string}[]}[] = [];
-  for(let month=1; month<=2; month++) {
-    const days = new Date(Date.UTC(year,month,0)).getUTCDate();
+  const months = [{year:year-1,month:12},{year,month:1},{year,month:2}];
+  for(const target of months) {
+    const {year:targetYear,month}=target;
+    const days = new Date(Date.UTC(targetYear,month,0)).getUTCDate();
     for(let day=1;day<=days;day++) {
-      const date = `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+      const date = `${targetYear}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
       if(date<today)continue;
       const rows = entries.filter(e=>members.has(e.participantId)&&e.date===date&&e.status===inputMode);
       if(inputMode==='possible') {
