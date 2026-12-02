@@ -6,7 +6,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json() as { name?: string; participantId?: string; nickname?: string; color?: string };
     const name = body.name?.trim() ?? ""; const participantId = body.participantId?.trim() ?? ""; const nickname = body.nickname?.trim() ?? ""; const color = body.color ?? "";
-    if (!name || name.length > 50 || !participantId || participantId.length > 80 || !nickname || nickname.length > 20 || !COLORS.includes(color)) return Response.json({ error: "약속 이름과 관리자 정보를 확인해주세요." }, { status: 400 });
+    if (!name || name.length > 50 || !participantId || participantId.length > 80 || !nickname || nickname.length > 20 || !COLORS.includes(color)) return Response.json({ error: "약속 이름과 이름 / 닉네임, 색상을 확인해주세요." }, { status: 400 });
     const code = crypto.randomUUID().replaceAll("-", "").slice(0, 12);
     const eventResult = await env.DB.prepare("INSERT INTO events (code, name, admin_participant_id, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) RETURNING id").bind(code, name, participantId).first<{ id: number }>();
     if (!eventResult) throw new Error("event creation failed");
