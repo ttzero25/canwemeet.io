@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `input_mode` text DEFAULT 'unavailable' NOT NULL;

@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 const COLORS = ["#E5484D","#D6409F","#8E4EC6","#6E56CF","#3E63DD","#0091FF","#00A2C7","#12A594","#30A46C","#46A758","#A8A928","#D5A000","#F5A623","#F76B15","#E54D2E","#7C5C46","#697177","#A35C8F","#2B7A78","#4F7CAC"];
 const validDate = /^\d{4}-\d{2}-\d{2}$/; const validTime = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-async function getEvent(code: string) { return env.DB.prepare("SELECT id, code, name, admin_participant_id AS adminParticipantId FROM events WHERE code = ?").bind(code).first<{ id: number; code: string; name: string; adminParticipantId: string }>(); }
+async function getEvent(code: string) { return env.DB.prepare("SELECT id, code, name, input_mode AS inputMode, admin_participant_id AS adminParticipantId FROM events WHERE code = ?").bind(code).first<{ id: number; code: string; name: string; adminParticipantId: string; inputMode: "possible" | "unavailable" }>(); }
 
 export async function GET(_request: Request, context: { params: Promise<{ code: string }> }) {
   try {
@@ -14,14 +14,14 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
       env.DB.prepare("SELECT participant_id AS participantId, date, 'unavailable' AS status, start_time AS start, end_time AS end FROM event_availability WHERE event_id = ? ORDER BY date, start_time").bind(event.id).all(),
       env.DB.prepare("SELECT m.id, m.participant_id AS participantId, p.nickname, p.color, m.content, m.created_at AS createdAt FROM event_memos m JOIN event_participants p ON p.event_id = m.event_id AND p.participant_id = m.participant_id WHERE m.event_id = ? ORDER BY m.id DESC LIMIT 50").bind(event.id).all(),
     ]);
-    return Response.json({ event: { code: event.code, name: event.name, adminParticipantId: event.adminParticipantId }, participants: participants.results, entries: entries.results, memos: memos.results }, { headers: { "cache-control": "no-store" } });
+    return Response.json({ event: { code: event.code, name: event.name, adminParticipantId: event.adminParticipantId, inputMode: event.inputMode }, participants: participants.results, entries: entries.results.map(row=>({...row,status:event.inputMode})), memos: memos.results }, { headers: { "cache-control": "no-store" } });
   } catch { return Response.json({ error: "캘린더를 불러오지 못했어요." }, { status: 500 }); }
 }
 
 export async function POST(request: Request, context: { params: Promise<{ code: string }> }) {
   try {
     const { code } = await context.params; const event = await getEvent(code); if (!event) return Response.json({ error: "존재하지 않는 초대 링크예요." }, { status: 404 });
-    const body = await request.json() as { action?: "join"|"unavailable"|"clear"|"memo"; participantId?: string; nickname?: string; color?: string; dates?: string[]; allDay?: boolean; ranges?: { start?: string; end?: string }[]; content?: string };
+    const body = await request.json() as { action?: "join"|"possible"|"unavailable"|"clear"|"memo"; participantId?: string; nickname?: string; color?: string; dates?: string[]; allDay?: boolean; ranges?: { start?: string; end?: string }[]; content?: string };
     const participantId = body.participantId?.trim() ?? ""; if (!participantId || participantId.length > 80) return Response.json({ error: "참여자 정보가 올바르지 않아요." }, { status: 400 });
     if (body.action === "join") {
       const nickname = body.nickname?.trim() ?? ""; const color = body.color ?? "";
@@ -39,8 +39,8 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     const dates = [...new Set(body.dates ?? [])]; if (!dates.length || dates.length > 60 || dates.some(d=>!validDate.test(d))) return Response.json({ error: "날짜는 한 번에 최대 60일까지 선택할 수 있어요." }, { status: 400 });
     const statements = dates.map(date=>env.DB.prepare("DELETE FROM event_availability WHERE event_id = ? AND participant_id = ? AND date = ?").bind(event.id, participantId, date));
     if (body.action === "clear") { await env.DB.batch(statements); return Response.json({ ok: true }); }
-    if (body.action !== "unavailable") return Response.json({ error: "요청 내용을 확인해주세요." }, { status: 400 });
-    const ranges = body.allDay ? [] : (body.ranges ?? []); if (!body.allDay && (!ranges.length || ranges.length > 8 || ranges.some(r=>!validTime.test(r.start??"")||!validTime.test(r.end??"")||r.start!>=r.end!))) return Response.json({ error: "안 되는 시간의 시작과 종료를 확인해주세요." }, { status: 400 });
+    if (body.action !== event.inputMode) return Response.json({ error: "요청 내용을 확인해주세요." }, { status: 400 });
+    const ranges = body.allDay ? [] : (body.ranges ?? []); if (!body.allDay && (!ranges.length || ranges.length > 8 || ranges.some(r=>!validTime.test(r.start??"")||!validTime.test(r.end??"")||r.start!>=r.end!))) return Response.json({ error: "시간의 시작과 종료를 확인해주세요." }, { status: 400 });
     for (const date of dates) { if (body.allDay) statements.push(env.DB.prepare("INSERT INTO event_availability (event_id, participant_id, date, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)").bind(event.id, participantId, date)); else for (const range of ranges) statements.push(env.DB.prepare("INSERT INTO event_availability (event_id, participant_id, date, start_time, end_time, updated_at) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)").bind(event.id, participantId, date, range.start, range.end)); }
     await env.DB.batch(statements); return Response.json({ ok: true, dates: dates.length });
   } catch (error) { const message = error instanceof Error ? error.message : ""; if (message.includes("event_color_unique")) return Response.json({ error: "이미 선택된 색이에요. 다른 색을 골라주세요." }, { status: 409 }); return Response.json({ error: "요청을 처리하지 못했어요." }, { status: 500 }); }

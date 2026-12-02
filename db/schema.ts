@@ -30,6 +30,7 @@ export const events = sqliteTable("events", {
   code: text("code").notNull().unique(),
   name: text("name").notNull(),
   adminParticipantId: text("admin_participant_id").notNull(),
+  inputMode: text("input_mode", { enum: ["possible", "unavailable"] }).notNull().default("unavailable"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 });
 
