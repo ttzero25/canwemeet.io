@@ -8,6 +8,20 @@
       "when": 1796177302155,
       "tag": "0000_mushy_bucky",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796178099029,
+      "tag": "0001_low_morlun",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796178370530,
+      "tag": "0002_sudden_lionheart",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,3 @@
-import ScheduleApp from "./schedule-app";
+import CreateEvent from "./create-event";
 
-export const dynamic = "force-dynamic";
-
-export default function Home() {
-  return <ScheduleApp />;
-}
+export default function Home() { return <CreateEvent />; }

@@ -1,135 +1,115 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, Check, Clock3, Copy, Plus, Save, Trash2, Users, X } from "lucide-react";
+import { CalendarDays, Check, Clock3, Copy, MessageSquare, Save, Send, Trash2, Users, X } from "lucide-react";
 
 type Range = { start: string; end: string };
-type DayInput = { status: "possible" | "unavailable"; ranges: Range[] };
 type Participant = { id: string; nickname: string; color: string; updatedAt: string };
 type Entry = { participantId: string; date: string; status: "possible" | "unavailable"; start: string | null; end: string | null };
-
+type Memo = { id: number; participantId: string; nickname: string; color: string; content: string; createdAt: string };
 const COLORS = ["#E5484D","#D6409F","#8E4EC6","#6E56CF","#3E63DD","#0091FF","#00A2C7","#12A594","#30A46C","#46A758","#A8A928","#D5A000","#F5A623","#F76B15","#E54D2E","#7C5C46","#697177","#A35C8F","#2B7A78","#4F7CAC"];
 const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
 const pad = (n: number) => String(n).padStart(2, "0");
 const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const todayKey = () => keyOf(new Date());
+const dateLabel = (date: string) => { const [y,m,d] = date.split("-"); return `${y}. ${Number(m)}. ${Number(d)}.`; };
 
-function commonTime(entries: Entry[], participantCount: number) {
-  if (!participantCount || entries.some((e) => e.status === "unavailable")) return null;
-  const byPerson = new Map<string, Entry[]>();
-  entries.filter((e) => e.status === "possible").forEach((e) => byPerson.set(e.participantId, [...(byPerson.get(e.participantId) ?? []), e]));
-  if (byPerson.size !== participantCount) return null;
-  let shared = [...byPerson.values()][0].map((r) => ({ start: r.start!, end: r.end! }));
-  for (const ranges of [...byPerson.values()].slice(1)) {
-    shared = shared.flatMap((a) => ranges.map((b) => ({ start: a.start > b.start! ? a.start : b.start!, end: a.end < b.end! ? a.end : b.end! }))).filter((r) => r.start < r.end);
-    if (!shared.length) return null;
-  }
-  const mins = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-  const best = shared.sort((a, b) => (mins(b.end) - mins(b.start)) - (mins(a.end) - mins(a.start)))[0];
-  return `${best.start}–${best.end}`;
+function datesBetween(start: string, end: string) {
+  const result: string[] = [];
+  const cursor = new Date(`${start}T12:00:00`);
+  const last = new Date(`${end}T12:00:00`);
+  while (cursor <= last && result.length < 61) { result.push(keyOf(cursor)); cursor.setDate(cursor.getDate() + 1); }
+  return result;
 }
 
-export default function ScheduleApp() {
+export default function ScheduleApp({ eventCode }: { eventCode: string }) {
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [token, setToken] = useState("");
   const [nickname, setNickname] = useState("");
   const [color, setColor] = useState(COLORS[0]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [draft, setDraft] = useState<DayInput>({ status: "possible", ranges: [{ start: "18:00", end: "21:00" }] });
+  const [rangeStart, setRangeStart] = useState<string | null>(null);
+  const [rangeEnd, setRangeEnd] = useState<string | null>(null);
+  const [allDay, setAllDay] = useState(true);
+  const [times, setTimes] = useState<Range[]>([{ start: "14:00", end: "18:00" }]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const [memos, setMemos] = useState<Memo[]>([]);
+  const [memoText, setMemoText] = useState("");
+  const [eventName, setEventName] = useState("");
+  const [phase, setPhase] = useState<"loading" | "onboarding" | "welcome" | "calendar">("loading");
+  const [loadError, setLoadError] = useState("");
 
-  const load = async () => {
-    const res = await fetch("/api/schedule", { cache: "no-store" });
-    const data = await res.json();
-    if (res.ok) { setParticipants(data.participants); setEntries(data.entries); }
-    setLoading(false);
-  };
-
+  const load = async (participantId = token, decidePhase = false) => { const res = await fetch(`/api/events/${eventCode}`, { cache: "no-store" }); const data = await res.json(); if (!res.ok) { setLoadError(data.error ?? "초대 링크를 확인해주세요."); setPhase("loading"); setLoading(false); return; } setEventName(data.event.name); setParticipants(data.participants); setEntries(data.entries); setMemos(data.memos); if (decidePhase) { const member = data.participants.find((p: Participant) => p.id === participantId); if (member) { setNickname(member.nickname); setColor(member.color); const showWelcome = new URLSearchParams(location.search).get("welcome") === "1"; if (showWelcome) { setPhase("welcome"); window.setTimeout(() => { history.replaceState({}, "", location.pathname); setPhase("calendar"); }, 1700); } else setPhase("calendar"); } else setPhase("onboarding"); } setLoading(false); };
   useEffect(() => {
     let id = localStorage.getItem("meet-participant-id");
     if (!id) { id = crypto.randomUUID(); localStorage.setItem("meet-participant-id", id); }
-    setToken(id);
-    setNickname(localStorage.getItem("meet-nickname") ?? "");
-    setColor(localStorage.getItem("meet-color") ?? COLORS[0]);
-    load();
-    const refresh = window.setInterval(load, 15000);
-    return () => window.clearInterval(refresh);
+    setToken(id); setNickname(localStorage.getItem("meet-nickname") ?? ""); setColor(localStorage.getItem("meet-color") ?? COLORS[0]); load(id, true);
+    const refresh = window.setInterval(() => load(id, false), 15000); return () => window.clearInterval(refresh);
   }, []);
-
   const me = participants.find((p) => p.id === token);
   useEffect(() => { if (me) { if (!nickname) setNickname(me.nickname); setColor(me.color); } }, [me]);
 
-  const cells = useMemo(() => {
-    const first = new Date(month.getFullYear(), month.getMonth(), 1);
-    const start = new Date(first); start.setDate(1 - first.getDay());
-    return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
-  }, [month]);
-
+  const cells = useMemo(() => { const first = new Date(month.getFullYear(), month.getMonth(), 1); const start = new Date(first); start.setDate(1 - first.getDay()); return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; }); }, [month]);
   const usedColors = new Map(participants.filter(p => p.id !== token).map(p => [p.color, p.nickname]));
-  const openDay = (date: string) => {
-    const mine = entries.filter((e) => e.participantId === token && e.date === date);
-    setDraft(mine.length ? { status: mine[0].status, ranges: mine[0].status === "possible" ? mine.map((e) => ({ start: e.start!, end: e.end! })) : [{ start: "18:00", end: "21:00" }] } : { status: "possible", ranges: [{ start: "18:00", end: "21:00" }] });
-    setSelected(date);
-  };
-
-  const saveDay = async () => {
-    if (!nickname.trim()) { setNotice("먼저 닉네임을 입력해주세요."); return; }
-    if (!selected) return;
-    setSaving(true); setNotice("");
-    const res = await fetch("/api/schedule", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ participantId: token, nickname: nickname.trim(), color, date: selected, status: draft.status, ranges: draft.status === "possible" ? draft.ranges : [] }) });
-    const data = await res.json();
-    if (!res.ok) setNotice(data.error ?? "저장하지 못했어요.");
-    else { localStorage.setItem("meet-nickname", nickname.trim()); localStorage.setItem("meet-color", color); await load(); setSelected(null); setNotice("일정을 저장했어요."); }
-    setSaving(false);
-  };
+  const openDay = (date: string) => { setRangeStart(date); setRangeEnd(date); setAllDay(true); setTimes([{ start: "14:00", end: "18:00" }]); };
+  const closeEditor = () => { setRangeStart(null); setRangeEnd(null); };
 
   const saveProfile = async () => {
     if (!nickname.trim()) { setNotice("닉네임을 입력해주세요."); return; }
-    setSaving(true);
-    const res = await fetch("/api/schedule", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "profile", participantId: token, nickname: nickname.trim(), color }) });
-    const data = await res.json();
-    if (!res.ok) setNotice(data.error ?? "등록하지 못했어요.");
-    else { localStorage.setItem("meet-nickname", nickname.trim()); localStorage.setItem("meet-color", color); await load(); setNotice("이름과 색상을 등록했어요."); }
-    setSaving(false);
+    setSaving(true); const res = await fetch(`/api/events/${eventCode}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "join", participantId: token, nickname: nickname.trim(), color }) }); const data = await res.json();
+    if (!res.ok) setNotice(data.error ?? "등록하지 못했어요."); else { localStorage.setItem("meet-nickname", nickname.trim()); localStorage.setItem("meet-color", color); localStorage.setItem(`meet-joined-${eventCode}`,"1"); await load(token, false); if (phase === "onboarding") { setPhase("welcome"); window.setTimeout(()=>setPhase("calendar"),1700); } else setNotice("프로필을 변경했어요."); } setSaving(false);
   };
 
-  const copyLink = async () => { await navigator.clipboard.writeText(location.href); setNotice("초대 링크를 복사했어요."); };
+  const saveUnavailable = async () => {
+    if (!nickname.trim()) { setNotice("먼저 이름과 색상을 등록해주세요."); return; }
+    if (!rangeStart || !rangeEnd || rangeEnd < rangeStart) { setNotice("종료일은 시작일 이후여야 해요."); return; }
+    const dates = datesBetween(rangeStart, rangeEnd);
+    if (!dates.length || dates.length > 60) { setNotice("한 번에 최대 60일까지 선택할 수 있어요."); return; }
+    setSaving(true); const res = await fetch(`/api/events/${eventCode}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "unavailable", participantId: token, dates, allDay, ranges: allDay ? [] : times }) }); const data = await res.json();
+    if (!res.ok) setNotice(data.error ?? "저장하지 못했어요."); else { localStorage.setItem("meet-nickname", nickname.trim()); localStorage.setItem("meet-color", color); await load(); closeEditor(); setNotice(`${dates.length}일의 불가 일정을 저장했어요.`); } setSaving(false);
+  };
 
-  return <main className="min-h-screen bg-[#f7f8f3] text-[#182018]">
-    <header className="border-b border-[#dfe4d8] bg-[#f7f8f3]/95"><div className="mx-auto flex max-w-[1400px] items-center justify-between px-5 py-5 lg:px-10">
-      <div className="flex items-center gap-3"><div className="grid h-10 w-10 place-items-center rounded-xl bg-[#1f6b4f] text-white"><CalendarDays size={21}/></div><div><h1 className="text-xl font-extrabold tracking-[-.04em]">언제 만나?</h1><p className="text-sm text-[#657065]">우리 모두 되는 시간을 찾아요</p></div></div>
-      <button onClick={copyLink} className="flex items-center gap-2 rounded-xl border border-[#cfd7cb] bg-white px-4 py-2.5 text-sm font-bold shadow-sm hover:bg-[#f1f5ef]"><Copy size={16}/> 초대 링크 복사</button>
-    </div></header>
+  const clearUnavailable = async () => {
+    if (!rangeStart || !rangeEnd) return; const dates = datesBetween(rangeStart, rangeEnd); setSaving(true);
+    const res = await fetch(`/api/events/${eventCode}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "clear", participantId: token, dates }) }); const data = await res.json();
+    if (!res.ok) setNotice(data.error ?? "삭제하지 못했어요."); else { await load(); closeEditor(); setNotice(`${dates.length}일의 내 불가 일정을 지웠어요.`); } setSaving(false);
+  };
 
-    <div className="mx-auto grid max-w-[1400px] gap-6 px-5 py-7 lg:grid-cols-[300px_1fr] lg:px-10">
+  const copyLink = async () => { await navigator.clipboard.writeText(`${location.origin}${location.pathname}`); setNotice("초대 링크를 복사했어요."); };
+  const saveMemo = async () => {
+    if (!me) { setNotice("먼저 이름과 색상을 등록해주세요."); return; }
+    if (!memoText.trim()) return;
+    setSaving(true); const res = await fetch(`/api/events/${eventCode}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "memo", participantId: token, content: memoText.trim() }) }); const data = await res.json();
+    if (!res.ok) setNotice(data.error ?? "메모를 저장하지 못했어요."); else { setMemoText(""); await load(); setNotice("메모를 남겼어요."); } setSaving(false);
+  };
+
+  if (phase === "loading") return <main className="grid min-h-screen place-items-center bg-[#f4f4f4] px-5 text-center text-[#111]">{loadError ? <div><div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-black text-white"><X/></div><h1 className="mt-5 text-2xl font-black">초대 링크를 확인해주세요</h1><p className="mt-2 text-[#666]">{loadError}</p><a href="/" className="mt-6 inline-block rounded-xl bg-black px-5 py-3 font-bold text-white">새 캘린더 만들기</a></div> : <div><div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-[#ddd] border-t-black"/><p className="mt-4 font-bold">초대 캘린더를 여는 중…</p></div>}</main>;
+
+  if (phase === "onboarding") return <main className="min-h-screen bg-[#f4f4f4] px-5 py-10 text-[#111] sm:grid sm:place-items-center"><section className="w-full max-w-lg rounded-[28px] border border-[#e4e4e4] bg-white p-7 shadow-[0_24px_80px_rgba(0,0,0,.08)] sm:p-10"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-black text-white"><CalendarDays/></div><p className="mt-8 text-sm font-extrabold uppercase tracking-[.12em] text-[#777]">일정 초대</p><h1 className="mt-2 text-3xl font-black tracking-[-.04em]">{eventName}</h1><p className="mt-3 text-[#666]">캘린더를 확인하기 전에 이름과 나를 구분할 색상을 선택해주세요.</p><div className="mt-8"><label className="text-sm font-bold">이름 / 닉네임<input autoFocus value={nickname} onChange={e=>setNickname(e.target.value.slice(0,20))} placeholder="예: 민지" className="mt-2 block w-full rounded-xl border border-[#d4d4d4] px-4 py-3.5 text-base outline-none focus:border-black focus:ring-2 focus:ring-black/10"/></label><p className="mb-2 mt-5 text-sm font-bold">내 고유 색상</p><div className="grid grid-cols-10 gap-2">{COLORS.map(c=>{const owner=usedColors.get(c);return <button key={c} disabled={!!owner} onClick={()=>setColor(c)} title={owner?`${owner}님이 사용 중`:"이 색 선택"} className={`relative aspect-square rounded-full border-2 transition ${color===c?'scale-110 border-black':'border-white'} ${owner?'cursor-not-allowed opacity-15':'hover:scale-110'}`} style={{background:c}}>{color===c&&!owner&&<Check size={12} className="absolute inset-0 m-auto text-white" strokeWidth={4}/>}</button>})}</div><p className="mt-3 text-sm text-[#777]">이미 다른 참여자가 선택한 색상은 고를 수 없어요.</p>{notice&&<p className="mt-3 text-sm font-bold text-red-600">{notice}</p>}<button disabled={saving||!nickname.trim()||!!usedColors.get(color)} onClick={saveProfile} className="mt-6 w-full rounded-xl bg-black px-5 py-4 font-extrabold text-white hover:bg-[#222] disabled:opacity-30">{saving?'입장하는 중…':'이 정보로 캘린더 입장'}</button></div></section></main>;
+
+  if (phase === "welcome") return <main className="grid min-h-screen place-items-center bg-black px-6 text-center text-white"><div className="welcome-reveal"><div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-white text-black"><Check size={30}/></div><p className="mt-8 text-lg font-bold text-[#bdbdbd]">환영합니다!</p><h1 className="mt-3 text-3xl font-black leading-tight tracking-[-.04em] sm:text-5xl">“{eventName}” 일정에<br/>초대되셨습니다.</h1><p className="mt-5 text-[#bdbdbd]">잠시 후 캘린더가 열립니다.</p></div></main>;
+
+  return <main className="min-h-screen bg-[#f4f4f4] text-[#111111]">
+    <header className="border-b border-[#e4e4e4] bg-white/95"><div className="mx-auto flex max-w-[1480px] items-center justify-between px-5 py-5 lg:px-10"><div className="flex items-center gap-3"><div className="grid h-10 w-10 place-items-center rounded-xl bg-black text-white"><CalendarDays size={21}/></div><div><h1 className="text-xl font-extrabold tracking-[-.04em]">{eventName}</h1><p className="text-sm text-[#666666]">서로 안 되는 시간을 먼저 표시해요</p></div></div><button onClick={copyLink} className="flex items-center gap-2 rounded-xl border border-[#d4d4d4] bg-white px-4 py-2.5 text-sm font-bold shadow-sm hover:bg-[#f3f3f3]"><Copy size={16}/> 초대 링크 복사</button></div></header>
+    <div className="mx-auto grid max-w-[1480px] gap-6 px-5 py-7 lg:grid-cols-[300px_1fr] lg:px-10">
       <aside className="space-y-5">
-        <section className="rounded-2xl border border-[#dfe4d8] bg-white p-5 shadow-[0_8px_30px_rgba(40,60,38,.06)]">
-          <label className="mb-2 block text-sm font-bold">내 닉네임</label>
-          <input value={nickname} onChange={(e)=>setNickname(e.target.value.slice(0,20))} placeholder="예: 민지" className="w-full rounded-xl border border-[#cfd7cb] px-3 py-2.5 text-base outline-none focus:border-[#1f6b4f] focus:ring-2 focus:ring-[#1f6b4f]/15"/>
-          <p className="mb-2 mt-4 text-sm font-bold">내 고유 색상</p><div className="grid grid-cols-10 gap-2">{COLORS.map(c=>{const owner=usedColors.get(c);return <button key={c} disabled={!!owner} onClick={()=>setColor(c)} title={owner?`${owner}님이 사용 중`:"이 색 선택"} aria-label={owner?`${owner}님이 사용 중인 색`:"색상 선택"} className={`relative aspect-square rounded-full border-2 transition ${color===c?'scale-110 border-[#182018]':'border-white'} ${owner?'cursor-not-allowed opacity-20':'hover:scale-110'}`} style={{background:c}}>{color===c && <Check size={12} className="absolute inset-0 m-auto text-white" strokeWidth={4}/>}</button>})}</div>
-          <button disabled={saving || !!usedColors.get(color)} onClick={saveProfile} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1f6b4f] px-4 py-3 font-extrabold text-white hover:bg-[#195a42] disabled:cursor-not-allowed disabled:opacity-40"><Check size={17}/>{me?'프로필 변경 저장':'이름·색상 등록하기'}</button>
-          <p className="mt-3 text-sm leading-5 text-[#687268]">다른 참여자와 겹치지 않는 색을 골라주세요. 이미 선택된 색은 고를 수 없어요.</p>
-        </section>
-        <section className="rounded-2xl border border-[#dfe4d8] bg-white p-5"><div className="mb-4 flex items-center justify-between"><h2 className="flex items-center gap-2 font-extrabold"><Users size={18}/> 참여자</h2><span className="rounded-full bg-[#e9f3ed] px-2.5 py-1 text-sm font-bold text-[#1f6b4f]">{participants.length}/20명</span></div><div className="max-h-[420px] space-y-3 overflow-auto pr-1">{participants.length ? participants.map((p)=><div key={p.id} className="flex items-center gap-3"><span className="grid h-9 w-9 flex-none place-items-center rounded-full text-sm font-extrabold text-white" style={{background:p.color}}>{p.nickname.slice(0,1)}</span><div className="min-w-0"><p className="truncate font-bold">{p.nickname}{p.id===token && <span className="ml-1 text-sm font-medium text-[#1f6b4f]">(나)</span>}</p><p className="text-xs text-[#7a8379]">일정 등록됨</p></div></div>) : <p className="py-3 text-sm text-[#687268]">아직 참여자가 없어요. 첫 일정을 등록해보세요.</p>}</div></section>
-        <section className="rounded-2xl bg-[#18392d] p-5 text-white"><p className="text-sm font-bold text-[#b9d7c7]">가장 좋은 시간</p><h3 className="mt-1 text-xl font-extrabold">초록색 날짜를 확인하세요</h3><p className="mt-2 text-sm leading-5 text-[#cfe1d7]">모든 참여자가 가능하다고 입력한 공통 시간이 표시됩니다.</p></section>
+        <section className="rounded-2xl border border-[#e4e4e4] bg-white p-5 shadow-[0_8px_30px_rgba(0,0,0,.05)]"><label className="mb-2 block text-sm font-bold">내 이름 / 닉네임</label><input value={nickname} onChange={(e)=>setNickname(e.target.value.slice(0,20))} placeholder="예: 민지" className="w-full rounded-xl border border-[#d4d4d4] px-3 py-2.5 text-base outline-none focus:border-black focus:ring-2 focus:ring-black/10"/><p className="mb-2 mt-4 text-sm font-bold">내 고유 색상</p><div className="grid grid-cols-10 gap-2">{COLORS.map(c=>{const owner=usedColors.get(c);return <button key={c} disabled={!!owner} onClick={()=>setColor(c)} title={owner?`${owner}님이 사용 중`:"이 색 선택"} aria-label={owner?`${owner}님이 사용 중인 색`:"색상 선택"} className={`relative aspect-square rounded-full border-2 transition ${color===c?'scale-110 border-black':'border-white'} ${owner?'cursor-not-allowed opacity-20':'hover:scale-110'}`} style={{background:c}}>{color===c && <Check size={12} className="absolute inset-0 m-auto text-white" strokeWidth={4}/>}</button>})}</div><button disabled={saving || !!usedColors.get(color)} onClick={saveProfile} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-black px-4 py-3 font-extrabold text-white hover:bg-[#222222] disabled:cursor-not-allowed disabled:opacity-40"><Check size={17}/>{me?'프로필 변경 저장':'이름·색상 등록하기'}</button><p className="mt-3 text-sm leading-5 text-[#666666]">달력에서 날짜를 누르고, 시작일과 종료일을 정해 안 되는 기간을 한 번에 등록하세요.</p></section>
+        <section className="rounded-2xl border border-[#e4e4e4] bg-white p-5"><div className="mb-4 flex items-center justify-between"><h2 className="flex items-center gap-2 font-extrabold"><Users size={18}/> 참여자</h2><span className="rounded-full bg-[#f1f1f1] px-2.5 py-1 text-sm font-bold text-black">{participants.length}/20명</span></div><div className="max-h-[360px] space-y-3 overflow-auto pr-1">{participants.length ? participants.map((p)=><div key={p.id} className="flex items-center gap-3"><span className="grid h-9 w-9 flex-none place-items-center rounded-full text-sm font-extrabold text-white" style={{background:p.color}}>{p.nickname.slice(0,1)}</span><p className="truncate font-bold">{p.nickname}{p.id===token && <span className="ml-1 text-sm font-medium text-black">(나)</span>}</p></div>) : <p className="py-3 text-sm text-[#666666]">아직 참여자가 없어요.</p>}</div></section>
+        <section className="rounded-2xl border border-[#e4e4e4] bg-white p-5"><h2 className="flex items-center gap-2 font-extrabold"><MessageSquare size={18}/> 공유 메모</h2><p className="mt-1 text-sm text-[#666666]">일정 변동이나 참고사항을 남겨주세요.</p><div className="mt-4 flex gap-2"><textarea value={memoText} onChange={e=>setMemoText(e.target.value.slice(0,300))} placeholder="예: 이 날 일정 변동 가능할 수도" rows={3} className="min-w-0 flex-1 resize-none rounded-xl border border-[#d4d4d4] px-3 py-2.5 text-base outline-none focus:border-black focus:ring-2 focus:ring-black/10"/><button disabled={saving||!memoText.trim()} onClick={saveMemo} aria-label="메모 등록" className="self-end rounded-xl bg-black p-3 text-white hover:bg-[#222222] disabled:opacity-30"><Send size={18}/></button></div><div className="mt-4 max-h-[320px] space-y-3 overflow-auto">{memos.length ? memos.map(m=><div key={m.id} className="border-t border-[#eeeeee] pt-3 first:border-0 first:pt-0"><div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{background:m.color}}/><span className="text-sm font-extrabold">{m.nickname}</span></div><p className="mt-1 break-words text-sm leading-5 text-[#444444]">{m.content}</p></div>) : <p className="text-sm text-[#777777]">아직 남긴 메모가 없어요.</p>}</div></section>
+        <section className="rounded-2xl bg-black p-5 text-white"><p className="text-sm font-bold text-[#bdbdbd]">사용 방법</p><h3 className="mt-1 text-xl font-extrabold">안 되는 시간만 표시</h3><p className="mt-2 text-sm leading-5 text-[#d5d5d5]">날짜별로 누가 언제 안 되는지 확인하고, 표시가 비어 있는 시간을 약속 후보로 잡아보세요.</p></section>
       </aside>
-
-      <section className="relative overflow-hidden rounded-2xl border border-[#dfe4d8] bg-white shadow-[0_12px_40px_rgba(40,60,38,.08)]">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#e3e7df] px-5 py-5 sm:px-7"><div><p className="text-sm font-bold text-[#1f6b4f]">공유 캘린더</p><h2 className="text-2xl font-extrabold tracking-[-.04em]">{month.getFullYear()}년 {month.getMonth()+1}월</h2></div><div className="flex gap-2"><button onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))} className="calendar-nav">이전</button><button onClick={()=>setMonth(new Date(new Date().getFullYear(),new Date().getMonth(),1))} className="calendar-nav">오늘</button><button onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))} className="calendar-nav">다음</button></div></div>
-        <div className="grid grid-cols-7 border-b border-[#e6e9e3] bg-[#fafbf8]">{DAYS.map((d,i)=><div key={d} className={`py-3 text-center text-sm font-bold ${i===0?'text-[#c75a5a]':i===6?'text-[#466eb2]':'text-[#657065]'}`}>{d}</div>)}</div>
-        <div className="grid grid-cols-7">{cells.map((d)=>{const date=keyOf(d);const dayEntries=entries.filter(e=>e.date===date);const participantIds=[...new Set(dayEntries.map(e=>e.participantId))];const best=commonTime(dayEntries,participants.length);const outside=d.getMonth()!==month.getMonth();return <button key={date} onClick={()=>openDay(date)} className={`relative min-h-[112px] border-b border-r border-[#e6e9e3] p-2 text-left transition hover:z-10 hover:bg-[#f3f7f1] sm:min-h-[132px] sm:p-3 ${outside?'bg-[#fafbf8] text-[#aeb5ab]':''}`}><span className={`inline-grid h-7 w-7 place-items-center rounded-full text-sm font-bold ${date===todayKey()?'bg-[#182018] text-white':''}`}>{d.getDate()}</span>{best && <div className="mt-2 rounded-lg bg-[#ddf1e4] px-2 py-1.5 text-xs font-extrabold text-[#17603f]"><Clock3 size={12} className="mb-0.5 inline"/> {best}</div>}<div className="mt-2 flex flex-wrap gap-1">{participantIds.slice(0,10).map(id=>{const p=participants.find(x=>x.id===id);return p?<span key={id} title={p.nickname} className="h-2.5 w-2.5 rounded-full" style={{background:p.color}}/>:null})}{participantIds.length>10&&<span className="text-[10px] font-bold text-[#657065]">+{participantIds.length-10}</span>}</div>{participantIds.length>0 && <p className="mt-1 text-xs font-bold text-[#657065]">{participantIds.length}/{participants.length}명</p>}</button>})}</div>
-        {loading && <div className="absolute inset-0 grid place-items-center bg-white/70 font-bold">일정을 불러오는 중…</div>}
-      </section>
+      <section className="relative overflow-hidden rounded-2xl border border-[#e4e4e4] bg-white shadow-[0_12px_40px_rgba(0,0,0,.06)]"><div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#e4e4e4] px-5 py-5 sm:px-7"><div><p className="text-sm font-bold text-black">불가 일정 캘린더</p><h2 className="text-2xl font-extrabold tracking-[-.04em]">{month.getFullYear()}년 {month.getMonth()+1}월</h2></div><div className="flex gap-2"><button onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))} className="calendar-nav">이전</button><button onClick={()=>setMonth(new Date(new Date().getFullYear(),new Date().getMonth(),1))} className="calendar-nav">오늘</button><button onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))} className="calendar-nav">다음</button></div></div>
+        <div className="grid grid-cols-7 border-b border-[#e7e7e7] bg-[#fafafa]">{DAYS.map((d)=><div key={d} className="py-3 text-center text-sm font-bold text-[#666666]">{d}</div>)}</div>
+        <div className="grid grid-cols-7">{cells.map((d)=>{const date=keyOf(d);const unavailable=entries.filter(e=>e.date===date&&e.status==='unavailable');const groups=participants.map(p=>({p,rows:unavailable.filter(e=>e.participantId===p.id)})).filter(g=>g.rows.length);const outside=d.getMonth()!==month.getMonth();const inSelection=!!rangeStart&&!!rangeEnd&&date>=rangeStart&&date<=rangeEnd;return <button key={date} onClick={()=>openDay(date)} className={`relative min-h-[146px] border-b border-r border-[#e7e7e7] p-2 text-left align-top transition hover:z-10 hover:bg-[#f7f7f7] sm:min-h-[174px] sm:p-3 ${outside?'bg-[#fafafa] text-[#aaaaaa]':''} ${inSelection?'ring-2 ring-inset ring-black':''}`}><span className={`inline-grid h-7 w-7 place-items-center rounded-full text-sm font-bold ${date===todayKey()?'bg-black text-white':''}`}>{d.getDate()}</span><div className="mt-2 space-y-1.5 overflow-hidden">{groups.map(({p,rows})=><div key={p.id} className="rounded-md border border-[#ededed] border-l-[3px] bg-white px-1.5 py-1 shadow-sm" style={{borderLeftColor:p.color}}><p className="truncate text-[12px] font-extrabold text-[#222222] sm:text-sm">{p.nickname}</p><p className="truncate text-[11px] font-semibold text-[#666666] sm:text-xs">{rows.every(r=>!r.start)?'종일 불가':rows.map(r=>`${r.start}–${r.end}`).join(', ')}</p></div>)}</div></button>})}</div>{loading && <div className="absolute inset-0 grid place-items-center bg-white/70 font-bold">일정을 불러오는 중…</div>}</section>
     </div>
-
-    {notice && <button onClick={()=>setNotice("")} className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-[#182018] px-5 py-3 text-sm font-bold text-white shadow-xl">{notice}</button>}
-    {selected && <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" onMouseDown={(e)=>{if(e.currentTarget===e.target)setSelected(null)}}><section className="w-full max-w-lg rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl sm:p-7"><div className="flex items-start justify-between"><div><p className="text-sm font-bold text-[#1f6b4f]">내 일정 입력</p><h3 className="mt-1 text-2xl font-extrabold">{selected.replaceAll("-", ". ")}</h3></div><button onClick={()=>setSelected(null)} className="rounded-full p-2 hover:bg-[#f2f4ef]" aria-label="닫기"><X/></button></div>
-      <div className="mt-6 grid grid-cols-2 gap-2 rounded-2xl bg-[#f2f5ef] p-1.5"><button onClick={()=>setDraft({...draft,status:"possible"})} className={`rounded-xl px-4 py-3 font-bold ${draft.status==='possible'?'bg-white text-[#1f6b4f] shadow-sm':'text-[#697268]'}`}><Check size={17} className="mr-1 inline"/> 시간 입력</button><button onClick={()=>setDraft({...draft,status:"unavailable"})} className={`rounded-xl px-4 py-3 font-bold ${draft.status==='unavailable'?'bg-white text-[#b94747] shadow-sm':'text-[#697268]'}`}><X size={17} className="mr-1 inline"/> 하루 종일 불가</button></div>
-      {draft.status==='possible' && <div className="mt-5 space-y-3"><div className="flex items-center justify-between"><p className="font-extrabold">가능한 시간대</p><button onClick={()=>setDraft({...draft,ranges:[...draft.ranges,{start:"18:00",end:"21:00"}]})} className="flex items-center gap-1 text-sm font-bold text-[#1f6b4f]"><Plus size={16}/> 시간 추가</button></div>{draft.ranges.map((r,i)=><div key={i} className="flex items-center gap-2"><input type="time" value={r.start} onChange={e=>setDraft({...draft,ranges:draft.ranges.map((x,j)=>j===i?{...x,start:e.target.value}:x)})} className="time-input"/><span className="text-[#7a8379]">–</span><input type="time" value={r.end} onChange={e=>setDraft({...draft,ranges:draft.ranges.map((x,j)=>j===i?{...x,end:e.target.value}:x)})} className="time-input"/><button onClick={()=>setDraft({...draft,ranges:draft.ranges.filter((_,j)=>j!==i)})} className="rounded-lg p-2 text-[#8c958a] hover:bg-red-50 hover:text-red-600" aria-label="시간대 삭제"><Trash2 size={18}/></button></div>)}</div>}
-      <button disabled={saving} onClick={saveDay} className="mt-7 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1f6b4f] px-5 py-3.5 font-extrabold text-white hover:bg-[#195a42] disabled:opacity-50"><Save size={18}/>{saving?'저장 중…':'이 일정 저장하기'}</button></section></div>}
+    {notice && <button onClick={()=>setNotice("")} className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-black px-5 py-3 text-sm font-bold text-white shadow-xl">{notice}</button>}
+    {rangeStart && rangeEnd && <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" onMouseDown={(e)=>{if(e.currentTarget===e.target)closeEditor()}}><section className="max-h-[92vh] w-full max-w-lg overflow-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl sm:p-7"><div className="flex items-start justify-between"><div><p className="text-sm font-bold text-black">안 되는 기간 등록</p><h3 className="mt-1 text-2xl font-extrabold">연속 날짜를 한 번에</h3></div><button onClick={closeEditor} className="rounded-full p-2 hover:bg-[#f2f2f2]" aria-label="닫기"><X/></button></div>
+      <div className="mt-6 grid grid-cols-[1fr_auto_1fr] items-end gap-2"><label className="text-sm font-bold">시작일<input type="date" value={rangeStart} onChange={e=>{setRangeStart(e.target.value);if(e.target.value>rangeEnd)setRangeEnd(e.target.value)}} className="mt-2 block w-full rounded-xl border border-[#d4d4d4] px-3 py-3 text-base"/></label><span className="pb-3 text-[#777777]">–</span><label className="text-sm font-bold">종료일<input type="date" min={rangeStart} value={rangeEnd} onChange={e=>setRangeEnd(e.target.value)} className="mt-2 block w-full rounded-xl border border-[#d4d4d4] px-3 py-3 text-base"/></label></div><p className="mt-2 text-sm text-[#666666]">{dateLabel(rangeStart)}부터 {dateLabel(rangeEnd)}까지 · {datesBetween(rangeStart,rangeEnd).length}일</p>
+      <div className="mt-6 grid grid-cols-2 gap-2 rounded-2xl bg-[#f2f2f2] p-1.5"><button onClick={()=>setAllDay(true)} className={`rounded-xl px-4 py-3 font-bold ${allDay?'bg-white text-black shadow-sm':'text-[#666666]'}`}>하루 종일 불가</button><button onClick={()=>setAllDay(false)} className={`rounded-xl px-4 py-3 font-bold ${!allDay?'bg-white text-black shadow-sm':'text-[#666666]'}`}><Clock3 size={17} className="mr-1 inline"/>특정 시간 불가</button></div>
+      {!allDay && <div className="mt-5 space-y-3"><div className="flex items-center justify-between"><p className="font-extrabold">안 되는 시간대</p><button onClick={()=>setTimes([...times,{start:"18:00",end:"21:00"}])} className="text-sm font-bold text-black">시간 추가</button></div>{times.map((r,i)=><div key={i} className="flex items-center gap-2"><input type="time" value={r.start} onChange={e=>setTimes(times.map((x,j)=>j===i?{...x,start:e.target.value}:x))} className="time-input"/><span className="text-[#777777]">–</span><input type="time" value={r.end} onChange={e=>setTimes(times.map((x,j)=>j===i?{...x,end:e.target.value}:x))} className="time-input"/><button onClick={()=>setTimes(times.filter((_,j)=>j!==i))} className="rounded-lg p-2 text-[#777777] hover:bg-[#f2f2f2] hover:text-black" aria-label="시간대 삭제"><Trash2 size={18}/></button></div>)}</div>}
+      <button disabled={saving} onClick={saveUnavailable} className="mt-7 flex w-full items-center justify-center gap-2 rounded-xl bg-black px-5 py-3.5 font-extrabold text-white hover:bg-[#222222] disabled:opacity-50"><Save size={18}/>{saving?'저장 중…':`${datesBetween(rangeStart,rangeEnd).length}일의 불가 일정 저장`}</button><button disabled={saving} onClick={clearUnavailable} className="mt-2 w-full rounded-xl px-5 py-3 text-sm font-bold text-[#666666] hover:bg-[#f3f3f3]">이 기간의 내 불가 일정 지우기</button></section></div>}
   </main>;
 }
