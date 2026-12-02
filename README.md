@@ -28,6 +28,4 @@ npm run dev
 ## 배포 주소
 
 - 사용자 화면: https://ttzero25.github.io/canwemeet.io/
-- 데이터 저장 API: https://meet-calendar-20261202.a01041250670.chatgpt.site
-
 사용자는 GitHub Pages 주소 안에서 캘린더를 만들고 입력합니다. 화면에서 발생한 저장·조회 요청만 데이터 저장 API로 전송되며, 초대 링크도 `https://ttzero25.github.io/canwemeet.io/?invite=...` 형식을 사용합니다.
