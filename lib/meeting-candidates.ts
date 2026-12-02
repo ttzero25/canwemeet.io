@@ -1,12 +1,12 @@
 export type BusyEntry = { participantId: string; date: string; status: string; start: string | null; end: string | null };
+export type CandidatePeriod = { year: number; month: number };
 const minutes = (s: string) => Number(s.slice(0,2))*60+Number(s.slice(3));
 const time = (m: number) => `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
-export function meetingCandidates(year: number, participantIds: string[], entries: BusyEntry[], today: string, inputMode: 'possible'|'unavailable' = 'unavailable') {
+export function meetingCandidates(periods: CandidatePeriod[], participantIds: string[], entries: BusyEntry[], today: string, inputMode: 'possible'|'unavailable' = 'unavailable') {
   const members = new Set(participantIds);
   if (!members.size) return [];
   const result: {date: string; windows: {start:string;end:string}[]}[] = [];
-  const months = [{year:year-1,month:12},{year,month:1},{year,month:2}];
-  for(const target of months) {
+  for(const target of periods) {
     const {year:targetYear,month}=target;
     const days = new Date(Date.UTC(targetYear,month,0)).getUTCDate();
     for(let day=1;day<=days;day++) {
