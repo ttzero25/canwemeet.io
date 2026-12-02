@@ -28,6 +28,8 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
       if (!nickname || nickname.length > 20 || !COLORS.includes(color)) return Response.json({ error: "이름과 색상을 확인해주세요." }, { status: 400 });
       const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM event_participants WHERE event_id = ? AND participant_id != ?").bind(event.id, participantId).first<{ count: number }>();
       if ((count?.count ?? 0) >= 20) return Response.json({ error: "참여 인원 20명이 모두 찼어요." }, { status: 409 });
+      const sameNickname = await env.DB.prepare("SELECT participant_id FROM event_participants WHERE event_id = ? AND nickname = ? COLLATE NOCASE AND participant_id != ?").bind(event.id, nickname, participantId).first();
+      if (sameNickname) return Response.json({ error: "이미 사용 중인 이름이에요. 다른 이름을 입력해주세요." }, { status: 409 });
       const owner = await env.DB.prepare("SELECT participant_id FROM event_participants WHERE event_id = ? AND color = ? AND participant_id != ?").bind(event.id, color, participantId).first();
       if (owner) return Response.json({ error: "이미 선택된 색이에요. 다른 색을 골라주세요." }, { status: 409 });
       await env.DB.prepare("INSERT INTO event_participants (event_id, participant_id, nickname, color, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(event_id, participant_id) DO UPDATE SET nickname = excluded.nickname, color = excluded.color, updated_at = CURRENT_TIMESTAMP").bind(event.id, participantId, nickname, color).run();
