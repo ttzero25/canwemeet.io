@@ -40,7 +40,7 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     if (body.action === "setMaxParticipants") {
       if (event.adminParticipantId !== participantId) return Response.json({ error: "관리자만 참여 인원 한도를 바꿀 수 있어요." }, { status: 403 });
       const maxParticipants = Number(body.maxParticipants);
-      if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 50) return Response.json({ error: "최대 참여자 수는 1~50명으로 설정해주세요." }, { status: 400 });
+      if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 20) return Response.json({ error: "최대 참여자 수는 1~20명으로 설정해주세요." }, { status: 400 });
       const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM event_participants WHERE event_id = ?").bind(event.id).first<{ count: number }>();
       if (maxParticipants < (count?.count ?? 0)) return Response.json({ error: `현재 참여자 ${count?.count ?? 0}명보다 작게 설정할 수 없어요.` }, { status: 409 });
       await env.DB.prepare("UPDATE events SET max_participants = ? WHERE id = ?").bind(maxParticipants, event.id).run();
