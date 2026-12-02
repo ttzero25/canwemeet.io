@@ -3,6 +3,7 @@
 import DaySummary from "./day-summary";
 import CandidateDates from "./candidate-dates";
 import { holidayName, HOLIDAY_YEARS } from "../lib/korean-holidays";
+import EventMenu from "./event-menu";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, Check, Clock3, Copy, MessageSquare, Save, Send, Trash2, Users, X } from "lucide-react";
 
@@ -42,6 +43,7 @@ export default function ScheduleApp({ eventCode }: { eventCode: string }) {
   const [notice, setNotice] = useState("");
   const [memos, setMemos] = useState<Memo[]>([]);
   const [memoText, setMemoText] = useState("");
+  const [returning, setReturning] = useState(false);
   const [eventName, setEventName] = useState("");
   const [phase, setPhase] = useState<"loading" | "onboarding" | "welcome" | "calendar">("loading");
   const [loadError, setLoadError] = useState("");
@@ -54,7 +56,7 @@ export default function ScheduleApp({ eventCode }: { eventCode: string }) {
     const refresh = window.setInterval(() => load(id, false), 15000); return () => window.clearInterval(refresh);
   }, []);
   const me = participants.find((p) => p.id === token);
-  useEffect(() => { if (me) { if (!nickname) setNickname(me.nickname); setColor(me.color); } }, [me]);
+  useEffect(() => { if (me) { localStorage.setItem(`meet-participant-${eventCode}`,me.id); if (!nickname) setNickname(me.nickname); setColor(me.color); } }, [me]);
 
   const cells = useMemo(() => { const first = new Date(month.getFullYear(), month.getMonth(), 1); const start = new Date(first); start.setDate(1 - first.getDay()); return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; }); }, [month]);
   const usedColors = new Map(participants.filter(p => p.id !== token).map(p => [p.color, p.nickname]));
@@ -64,10 +66,23 @@ export default function ScheduleApp({ eventCode }: { eventCode: string }) {
   const saveProfile = async () => {
     if (!nickname.trim()) { setNotice("닉네임을 입력해주세요."); return; }
     const existing = phase === "onboarding" ? participants.find(p=>p.nickname.trim()===nickname.trim()) : undefined;
-    if(existing) { setToken(existing.id); setColor(existing.color); localStorage.setItem(`meet-participant-${eventCode}`,existing.id); setPhase("welcome"); window.setTimeout(()=>setPhase("calendar"),1700); return; }
+    if(existing) { setReturning(true); setToken(existing.id); setColor(existing.color); localStorage.setItem(`meet-participant-${eventCode}`,existing.id); setPhase("welcome"); window.setTimeout(()=>setPhase("calendar"),1700); return; }
     setSaving(true); const res = await fetch(`/api/events/${eventCode}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "join", participantId: token, nickname: nickname.trim(), color }) }); const data = await res.json();
     if (!res.ok) setNotice(data.error ?? "등록하지 못했어요."); else { localStorage.setItem("meet-nickname", nickname.trim()); localStorage.setItem("meet-color", color); localStorage.setItem(`meet-joined-${eventCode}`,"1"); await load(token, false); if (phase === "onboarding") { setPhase("welcome"); window.setTimeout(()=>setPhase("calendar"),1700); } else setNotice("프로필을 변경했어요."); } setSaving(false);
   };
+
+  useEffect(() => {
+    if(phase!=="onboarding" || !nickname.trim())return;
+    const existing=participants.find(p=>p.nickname.trim()===nickname.trim());
+    if(!existing)return;
+    const timer=window.setTimeout(()=>{
+      setReturning(true);setToken(existing.id);setColor(existing.color);
+      localStorage.setItem(`meet-participant-${eventCode}`,existing.id);
+      setPhase("welcome");
+      window.setTimeout(()=>setPhase("calendar"),1700);
+    },900);
+    return ()=>window.clearTimeout(timer);
+  },[nickname,phase,participants,eventCode]);
 
   const saveUnavailable = async () => {
     if (!nickname.trim()) { setNotice("먼저 이름과 색상을 등록해주세요."); return; }
@@ -96,10 +111,10 @@ export default function ScheduleApp({ eventCode }: { eventCode: string }) {
 
   if (phase === "onboarding") return <main className="min-h-screen bg-[#f4f4f4] px-5 py-10 text-[#111] sm:grid sm:place-items-center"><section className="w-full max-w-lg rounded-[28px] border border-[#e4e4e4] bg-white p-7 shadow-[0_24px_80px_rgba(0,0,0,.08)] sm:p-10"><div className="grid h-12 w-12 place-items-center rounded-2xl bg-black text-white"><CalendarDays/></div><p className="mt-8 text-sm font-extrabold uppercase tracking-[.12em] text-[#777]">일정 초대</p><h1 className="mt-2 text-3xl font-black tracking-[-.04em]">{eventName}</h1><p className="mt-3 text-[#666]">기존 참여자는 등록한 이름만 입력하면 이어서 들어갈 수 있어요. 처음이라면 이름과 색상을 선택해주세요.</p><div className="mt-8"><label className="text-sm font-bold">이름 / 닉네임<input autoFocus value={nickname} onChange={e=>setNickname(e.target.value.slice(0,20))} placeholder="예: 민지" className="mt-2 block w-full rounded-xl border border-[#d4d4d4] px-4 py-3.5 text-base outline-none focus:border-black focus:ring-2 focus:ring-black/10"/></label><p className="mb-2 mt-5 text-sm font-bold">내 고유 색상</p><div className="grid grid-cols-10 gap-2">{COLORS.map(c=>{const owner=usedColors.get(c);return <button key={c} disabled={!!owner} onClick={()=>setColor(c)} title={owner?`${owner}님이 사용 중`:"이 색 선택"} className={`relative aspect-square rounded-full border-2 transition ${color===c?'scale-110 border-black':'border-white'} ${owner?'cursor-not-allowed opacity-15':'hover:scale-110'}`} style={{background:c}}>{color===c&&!owner&&<Check size={12} className="absolute inset-0 m-auto text-white" strokeWidth={4}/>}</button>})}</div><p className="mt-3 text-sm text-[#777]">이미 다른 참여자가 선택한 색상은 고를 수 없어요.</p>{notice&&<p className="mt-3 text-sm font-bold text-red-600">{notice}</p>}<button disabled={saving||!nickname.trim()||(!participants.some(p=>p.nickname.trim()===nickname.trim())&&!!usedColors.get(color))} onClick={saveProfile} className="mt-6 w-full rounded-xl bg-black px-5 py-4 font-extrabold text-white hover:bg-[#222] disabled:opacity-30">{saving?'입장하는 중…':'이 정보로 캘린더 입장'}</button></div></section></main>;
 
-  if (phase === "welcome") return <main className="grid min-h-screen place-items-center bg-black px-6 text-center text-white"><div className="welcome-reveal"><div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-white text-black"><Check size={30}/></div><p className="mt-8 text-lg font-bold text-[#bdbdbd]">환영합니다!</p><h1 className="mt-3 text-3xl font-black leading-tight tracking-[-.04em] sm:text-5xl">“{eventName}” 일정에<br/>초대되셨습니다.</h1><p className="mt-5 text-[#bdbdbd]">잠시 후 캘린더가 열립니다.</p></div></main>;
+  if (phase === "welcome") return <main className="grid min-h-screen place-items-center bg-black px-6 text-center text-white"><div className="welcome-reveal"><div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-white text-black"><Check size={30}/></div><p className="mt-8 text-lg font-bold text-[#bdbdbd]">{returning?"이미 등록된 인원이에요!":"환영합니다!"}</p><h1 className="mt-3 text-3xl font-black leading-tight tracking-[-.04em] sm:text-5xl">“{eventName}” 일정에<br/>{returning?"다시 오신 걸 환영해요.":"초대되셨습니다."}</h1><p className="mt-5 text-[#bdbdbd]">잠시 후 캘린더가 열립니다.</p></div></main>;
 
   return <main className="min-h-screen bg-[#f4f4f4] text-[#111111]">
-    <header className="border-b border-[#e4e4e4] bg-white/95"><div className="mx-auto flex max-w-[1480px] items-center justify-between px-5 py-5 lg:px-10"><div className="flex items-center gap-3"><div className="grid h-10 w-10 place-items-center rounded-xl bg-black text-white"><CalendarDays size={21}/></div><div><h1 className="text-xl font-extrabold tracking-[-.04em]">{eventName}</h1><p className="text-sm text-[#666666]">서로 안 되는 시간을 먼저 표시해요</p></div></div><button onClick={copyLink} className="flex items-center gap-2 rounded-xl border border-[#d4d4d4] bg-white px-4 py-2.5 text-sm font-bold shadow-sm hover:bg-[#f3f3f3]"><Copy size={16}/> 초대 링크 복사</button></div></header>
+    <header className="border-b border-[#e4e4e4] bg-white/95"><div className="mx-auto flex max-w-[1480px] items-center justify-between px-5 py-5 lg:px-10"><div className="flex items-center gap-3"><EventMenu currentCode={eventCode}/><a href="/" aria-label="캘린더 홈으로 이동" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-black text-white"><CalendarDays size={21}/></a><div><h1 className="text-xl font-extrabold tracking-[-.04em]">{eventName}</h1><p className="text-sm text-[#666666]">서로 안 되는 시간을 먼저 표시해요</p></div></div><button onClick={copyLink} className="flex items-center gap-2 rounded-xl border border-[#d4d4d4] bg-white px-4 py-2.5 text-sm font-bold shadow-sm hover:bg-[#f3f3f3]"><Copy size={16}/> 초대 링크 복사</button></div></header>
     <div className="mx-auto grid max-w-[1480px] gap-6 px-5 py-7 lg:grid-cols-[300px_1fr] lg:px-10">
       <aside className="space-y-5">
         <section className="rounded-2xl border border-[#e4e4e4] bg-white p-5 shadow-[0_8px_30px_rgba(0,0,0,.05)]"><label className="mb-2 block text-sm font-bold">내 이름 / 닉네임</label><input value={nickname} onChange={(e)=>setNickname(e.target.value.slice(0,20))} placeholder="예: 민지" className="w-full rounded-xl border border-[#d4d4d4] px-3 py-2.5 text-base outline-none focus:border-black focus:ring-2 focus:ring-black/10"/><p className="mb-2 mt-4 text-sm font-bold">내 고유 색상</p><div className="grid grid-cols-10 gap-2">{COLORS.map(c=>{const owner=usedColors.get(c);return <button key={c} disabled={!!owner} onClick={()=>setColor(c)} title={owner?`${owner}님이 사용 중`:"이 색 선택"} aria-label={owner?`${owner}님이 사용 중인 색`:"색상 선택"} className={`relative aspect-square rounded-full border-2 transition ${color===c?'scale-110 border-black':'border-white'} ${owner?'cursor-not-allowed opacity-20':'hover:scale-110'}`} style={{background:c}}>{color===c && <Check size={12} className="absolute inset-0 m-auto text-white" strokeWidth={4}/>}</button>})}</div><button disabled={saving || !!usedColors.get(color)} onClick={saveProfile} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-black px-4 py-3 font-extrabold text-white hover:bg-[#222222] disabled:cursor-not-allowed disabled:opacity-40"><Check size={17}/>{me?'프로필 변경 저장':'이름·색상 등록하기'}</button><p className="mt-3 text-sm leading-5 text-[#666666]">달력에서 날짜를 누르고, 시작일과 종료일을 정해 안 되는 기간을 한 번에 등록하세요.</p></section>
