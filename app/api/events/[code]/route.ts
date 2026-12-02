@@ -21,7 +21,7 @@ export async function GET(_request: Request, context: { params: Promise<{ code: 
 export async function POST(request: Request, context: { params: Promise<{ code: string }> }) {
   try {
     const { code } = await context.params; const event = await getEvent(code); if (!event) return Response.json({ error: "존재하지 않는 초대 링크예요." }, { status: 404 });
-    const body = await request.json() as { action?: "join"|"possible"|"unavailable"|"clear"|"memo"; participantId?: string; nickname?: string; color?: string; dates?: string[]; allDay?: boolean; ranges?: { start?: string; end?: string }[]; content?: string };
+    const body = await request.json() as { action?: "join"|"possible"|"unavailable"|"clear"|"memo"|"removeParticipant"; participantId?: string; targetParticipantId?: string; nickname?: string; color?: string; dates?: string[]; allDay?: boolean; ranges?: { start?: string; end?: string }[]; content?: string };
     const participantId = body.participantId?.trim() ?? ""; if (!participantId || participantId.length > 80) return Response.json({ error: "참여자 정보가 올바르지 않아요." }, { status: 400 });
     if (body.action === "join") {
       const nickname = body.nickname?.trim() ?? ""; const color = body.color ?? "";
@@ -37,6 +37,20 @@ export async function POST(request: Request, context: { params: Promise<{ code: 
     }
     const member = await env.DB.prepare("SELECT participant_id FROM event_participants WHERE event_id = ? AND participant_id = ?").bind(event.id, participantId).first();
     if (!member) return Response.json({ error: "먼저 초대 화면에서 참여 정보를 등록해주세요." }, { status: 403 });
+    if (body.action === "removeParticipant") {
+      if (event.adminParticipantId !== participantId) return Response.json({ error: "관리자만 참여자를 삭제할 수 있어요." }, { status: 403 });
+      const targetParticipantId = body.targetParticipantId?.trim() ?? "";
+      if (!targetParticipantId) return Response.json({ error: "삭제할 참여자를 확인해주세요." }, { status: 400 });
+      if (targetParticipantId === event.adminParticipantId) return Response.json({ error: "관리자는 삭제할 수 없어요." }, { status: 400 });
+      const target = await env.DB.prepare("SELECT participant_id FROM event_participants WHERE event_id = ? AND participant_id = ?").bind(event.id, targetParticipantId).first();
+      if (!target) return Response.json({ error: "이미 삭제되었거나 존재하지 않는 참여자예요." }, { status: 404 });
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM event_availability WHERE event_id = ? AND participant_id = ?").bind(event.id, targetParticipantId),
+        env.DB.prepare("DELETE FROM event_memos WHERE event_id = ? AND participant_id = ?").bind(event.id, targetParticipantId),
+        env.DB.prepare("DELETE FROM event_participants WHERE event_id = ? AND participant_id = ?").bind(event.id, targetParticipantId),
+      ]);
+      return Response.json({ ok: true });
+    }
     if (body.action === "memo") { const content = body.content?.trim() ?? ""; if (!content || content.length > 300) return Response.json({ error: "메모는 1~300자로 입력해주세요." }, { status: 400 }); await env.DB.prepare("INSERT INTO event_memos (event_id, participant_id, content, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)").bind(event.id, participantId, content).run(); return Response.json({ ok: true }); }
     const dates = [...new Set(body.dates ?? [])]; if (!dates.length || dates.length > 60 || dates.some(d=>!validDate.test(d))) return Response.json({ error: "날짜는 한 번에 최대 60일까지 선택할 수 있어요." }, { status: 400 });
     const statements = dates.map(date=>env.DB.prepare("DELETE FROM event_availability WHERE event_id = ? AND participant_id = ? AND date = ?").bind(event.id, participantId, date));
